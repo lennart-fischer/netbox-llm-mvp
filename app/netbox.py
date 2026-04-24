@@ -33,6 +33,10 @@ def slugify(value: str) -> str:
 
 def _get(path: str, params: Optional[dict] = None):
     r = requests.get(f"{_base()}{path}", headers=_headers(), params=params)
+
+    if not r.ok:
+        raise ValueError(f"NetBox error: {r.status_code} {r.text}")
+
     r.raise_for_status()
     return r.json()
 
@@ -71,6 +75,10 @@ def get_or_create_site(name: str) -> dict:
         return site
 
     r = create_site(name)
+
+    if not r.ok:
+        raise ValueError(f"NetBox error: {r.status_code} {r.text}")
+
     r.raise_for_status()
     return r.json()
 
@@ -121,12 +129,12 @@ def create_device(
     payload = {
         "name": name,
         "site": site["id"],
-        "device_role": role["id"],
+        "role": role["id"],
         "device_type": dtype["id"],
+        "status": "active",  # ✅ PFLICHTFELD
     }
 
     return _post("/dcim/devices/", payload)
-
 
 def get_or_create_device(
     *,
@@ -145,7 +153,12 @@ def get_or_create_device(
         role_name=role_name,
         device_type_model=device_type_model,
     )
+
+    if not r.ok:
+        raise ValueError(f"NetBox error: {r.status_code} {r.text}")
+
     r.raise_for_status()
+
     return r.json()
 
 
@@ -191,6 +204,10 @@ def get_or_create_interface(
         name=name,
         iftype=iftype,
     )
+
+    if not r.ok:
+        raise ValueError(f"NetBox error: {r.status_code} {r.text}")
+
     r.raise_for_status()
     return r.json()
 
@@ -218,6 +235,10 @@ def get_or_create_ip(address: str) -> dict:
         return ip
 
     r = create_ip(address)
+
+    if not r.ok:
+        raise ValueError(f"NetBox error: {r.status_code} {r.text}")
+
     r.raise_for_status()
     return r.json()
 
@@ -233,5 +254,9 @@ def assign_ip_to_interface(
     }
 
     r = _patch(f"/ipam/ip-addresses/{ip_id}/", payload)
+
+    if not r.ok:
+        raise ValueError(f"NetBox error: {r.status_code} {r.text}")
+
     r.raise_for_status()
     return r.json()

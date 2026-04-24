@@ -5,14 +5,12 @@ from dotenv import load_dotenv
 from rich import print
 from pydantic import ValidationError
 
-
-load_dotenv()
-
 from models import NetBoxCommand
 from prompts import SYSTEM_PROMPT, build_user_prompt, build_repair_prompt
 from llm import call_llm
 import netbox
 
+load_dotenv()
 
 print("LMSTUDIO_BASE_URL =", os.getenv("LMSTUDIO_BASE_URL"))
 print("LMSTUDIO_MODEL =", os.getenv("LMSTUDIO_MODEL"))
@@ -20,10 +18,13 @@ print("NETBOX_URL =", os.getenv("NETBOX_URL"))
 print("NETBOX_TOKEN gesetzt =", bool(os.getenv("NETBOX_TOKEN")))
 
 
+# ============================================================
+# Helpers
+# ============================================================
+
 def extract_json(text: str) -> str:
     text = text.strip()
 
-    # Fall 1: Markdown code fence
     if "```json" in text:
         start = text.find("```json") + len("```json")
         end = text.find("```", start)
@@ -36,7 +37,6 @@ def extract_json(text: str) -> str:
         if end != -1:
             return text[start:end].strip()
 
-    # Fall 2: erstes JSON-Objekt über geschweifte Klammern extrahieren
     first = text.find("{")
     last = text.rfind("}")
     if first != -1 and last != -1 and last > first:
@@ -48,14 +48,10 @@ def extract_json(text: str) -> str:
 def detect_requested_objects(instruction: str) -> dict:
     text = instruction.lower()
 
-    wants_site = "site" in text
-    wants_device = "device" in text
-    wants_ip = " ip " in f" {text} " or "ip address" in text
-
     return {
-        "site": wants_site,
-        "device": wants_device,
-        "ip_address": wants_ip,
+        "site": "site" in text,
+        "device": "device" in text,
+        "ip_address": " ip " in f" {text} " or "ip address" in text,
     }
 
 
@@ -66,10 +62,8 @@ def prune_unrequested_objects(instruction: str, data: dict) -> dict:
 
     if not requested["site"]:
         cleaned["site"] = None
-
     if not requested["device"]:
         cleaned["device"] = None
-
     if not requested["ip_address"]:
         cleaned["ip_address"] = None
 
@@ -93,8 +87,7 @@ def get_validated_command(instruction: str, max_attempts: int = 3) -> dict:
             cmd = NetBoxCommand(**data)
             validated = cmd.model_dump()
 
-            cleaned = prune_unrequested_objects(instruction, validated)
-            return cleaned
+            return prune_unrequested_objects(instruction, validated)
 
         except (json.JSONDecodeError, ValidationError, ValueError) as e:
             print(f"\n[red]Versuch {attempt} fehlgeschlagen:[/red] {e}")
@@ -109,6 +102,10 @@ def get_validated_command(instruction: str, max_attempts: int = 3) -> dict:
     raise RuntimeError("Unerwarteter Fehler in get_validated_command().")
 
 
+# ============================================================
+# Main
+# ============================================================
+
 def main():
     instruction = input("Instruction: ")
 
@@ -120,19 +117,55 @@ def main():
 
     print("\n[green]Validated Command:[/green]\n", data)
 
-    # Für den ersten Test erstmal nur Site sicher ausführen
+    site = None
+    device = None
+    iface = None
+    ip = None
+
+    # --------------------
+    # Site
+    # --------------------
     if data.get("site"):
-        resp = netbox.create_site(data["site"]["name"])
-        print("[blue]Site response:[/blue]", resp.status_code, resp.text)
+        site_name = data["site"]["name"]
+        site = netbox.get_or_create_site(site_name)
+        print(f"[blue]Site:[/blue] {site['name']}")
 
-    # Device und IP vorerst noch nicht wirklich schreiben
+    # --------------------
+    # Device
+    # --------------------
     if data.get("device"):
-        print("[yellow]Device erkannt, aber Create ist im aktuellen MVP noch deaktiviert.[/yellow]")
+        device_name = data["device"]["name"]
+        site_name = data["device"]["site"]
 
-    if data.get("ip_address"):
-        print("[yellow]IP erkannt, aber Create ist im aktuellen MVP noch deaktiviert.[/yellow]")
+        device = netbox.get_or_create_device(
+            name=device_name,
+            site_name=site_name,
+            role_name="Switch",
+            device_type_model="Generic Device",
+        )
+        print(f"[blue]Device:[/blue] {device['name']}")
 
-    print("\n[green]✅ Done[/green]")
+        iface = netbox.get_or_create_interface(
+            device_id=device["id"],
+            name="eth0",
+        )
+        print(f"[blue]Interface:[/blue] {iface['name']}")
+
+    # --------------------
+    # IP Address
+    # --------------------
+    if data.get("ip_address") and iface:
+        ip_addr = data["ip_address"]["address"]
+
+        ip = netbox.get_or_create_ip(ip_addr)
+        netbox.assign_ip_to_interface(
+            ip_id=ip["id"],
+            interface_id=iface["id"],
+        )
+
+        print(f"[blue]IP Address:[/blue] {ip['address']} → {iface['name']}")
+
+    print("\n[green]✅ NetBox Update completed[/green]")
 
 
 if __name__ == "__main__":

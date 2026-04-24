@@ -1,0 +1,1 @@
+Create site Krefeld and device sw-krefeld-01 with IP 10.10.10.5/24
